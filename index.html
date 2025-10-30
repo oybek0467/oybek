@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Block Blast — Bottom Previews</title>
+<style>
+  :root{
+    --bg-1:#3b6be0; --bg-2:#2b4fc8;
+    --panel:#15305a; --muted:#bfd7ff;
+    --cell:#0e2a44; --glass: rgba(255,255,255,0.06);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;font-family:Inter, "Segoe UI", Roboto, Arial, sans-serif;
+    background: linear-gradient(180deg,var(--bg-1),var(--bg-2));
+    display:flex;align-items:center;justify-content:center;padding:18px;color:#fff;
+  }
+  .layout{
+    width:960px;max-width:96vw;display:flex;flex-direction:column;gap:14px;align-items:center;
+  }
+  .card{
+    width:100%;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+    border-radius:16px;padding:14px;border:1px solid rgba(255,255,255,0.06);
+    box-shadow:0 14px 40px rgba(2,6,23,0.45);position:relative;
+  }
+  .header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+  .logo{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,#ffd36b,#ff8db6);display:flex;align-items:center;justify-content:center;font-weight:900;color:#173047}
+  h1{font-size:20px;margin:0}
+  .counters{display:flex;gap:8px;align-items:center}
+
+  /* board */
+  .board-wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .board{
+    width:640px;max-width:100%;aspect-ratio:1/1;background:linear-gradient(180deg,#0b1840,#081027);
+    border-radius:12px;padding:14px;display:grid;grid-template-columns:repeat(10,1fr);grid-template-rows:repeat(10,1fr);
+    gap:6px;position:relative;overflow:hidden;
+  }
+  .cell{
+    border-radius:8px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    border:1px solid rgba(255,255,255,0.02);display:flex;align-items:center;justify-content:center;position:relative;
+    transition:transform .12s, box-shadow .12s;
+  }
+  .cell.empty:hover{ transform: translateY(-6px); box-shadow:0 10px 30px rgba(0,0,0,0.35); cursor:pointer;}
+  .block{
+    width:92%;height:92%;border-radius:8px;box-shadow:inset 0 -8px 12px rgba(0,0,0,0.28), 0 8px 20px rgba(0,0,0,0.38);
+    position:relative;overflow:visible;transition:transform .12s;
+  }
+  .block::after{content:'';position:absolute;left:8%;top:6%;right:8%;height:24%;background:linear-gradient(180deg, rgba(255,255,255,0.15), rgba(255,255,255,0.02));border-radius:6px;opacity:0.75;}
+
+  /* bottom previews strip */
+  .bottom-strip{
+    margin-top:10px;display:flex;gap:14px;justify-content:center;align-items:center;padding:10px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;
+  }
+  .preview{
+    width:160px;height:92px;border-radius:10px;background:transparent;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px;align-items:center;justify-items:center;
+    touch-action:manipulation;
+  }
+  .pcell{width:100%;height:100%;border-radius:8px}
+  .preview.deselected{opacity:0.85}
+  .preview.selected{box-shadow:0 12px 28px rgba(0,0,0,0.45),0 0 0 6px rgba(255,255,255,0.02) inset;transform:translateY(-6px)}
+  .preview[draggable="true"]{cursor:grab}
+  .preview:active{cursor:grabbing}
+
+  /* side/top small stats row */
+  .stats-row{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-bottom:6px}
+  .stat{background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:10px;font-weight:800}
+
+  /* ghost highlight */
+  .ghost{opacity:0.28;transform:scale(0.96)}
+  .highlight{box-shadow:0 0 0 6px rgba(111,199,255,0.06) inset}
+
+  /* particle canvas */
+  #fx{position:absolute;left:0;right:0;top:0;bottom:0;pointer-events:none}
+
+  @media(max-width:980px){
+    .board{height:min(82vw,640px);aspect-ratio:unset}
+    .preview{width:120px;height:72px}
+  }
+</style>
+</head>
+<body>
+  <div class="layout">
+    <div class="card" style="max-width:980px">
+      <div class="header">
+        <div style="display:flex;gap:12px;align-items:center">
+          <div class="logo">BB</div>
+          <div>
+            <h1>Block Blast</h1>
+            <div style="font-size:13px;color:rgba(255,255,255,0.7)">Pastdagi bloklarni ustidan bosib surib joylang</div>
+          </div>
+        </div>
+        <div class="counters">
+          <div class="stat" id="score">0</div>
+          <div class="stat" id="cleared">0</div>
+        </div>
+      </div>
+
+      <div class="board-wrap">
+        <div id="board" class="board" aria-label="Game board"></div>
+        <canvas id="fx"></canvas>
+      </div>
+
+      <!-- bottom previews: 3 blocks inline; no extra buttons -->
+      <div class="bottom-strip" id="bottomStrip" aria-hidden="false"></div>
+
+    </div>
+  </div>
+
+<script>
+(() => {
+  const ROWS = 10, COLS = 10;
+  const FIGURES = [
+    {name:'Single', cells:[[0,0]], color:'#8be0ff'},
+    {name:'Bar2', cells:[[0,0],[0,1]], color:'#fdd06b'},
+    {name:'Bar3', cells:[[0,0],[1,0],[2,0]], color:'#ff9ea8'},
+    {name:'L', cells:[[0,0],[1,0],[1,1]], color:'#b6a0ff'},
+    {name:'Square', cells:[[0,0],[0,1],[1,0],[1,1]], color:'#ffd86b'},
+    {name:'S', cells:[[0,1],[1,0],[1,1]], color:'#6effb0'},
+    {name:'T', cells:[[0,1],[1,0],[1,1],[1,2]], color:'#6bb8ff'},
+    {name:'Plus', cells:[[0,1],[1,0],[1,1],[1,2],[2,1]], color:'#ff9cf0'},
+    {name:'Bar4', cells:[[0,0],[0,1],[0,2],[0,3]], color:'#63ffd0'},
+    {name:'Z', cells:[[0,0],[0,1],[1,1],[1,2]], color:'#ffb07d'}
+  ];
+
+  // DOM
+  const boardEl = document.getElementById('board');
+  const bottomStrip = document.getElementById('bottomStrip');
+  const fxCanvas = document.getElementById('fx');
+  const scoreEl = document.getElementById('score');
+  const clearedEl = document.getElementById('cleared');
+
+  // state
+  let board = [];
+  let pieces = []; // 3 previews
+  let selected = null; // index of selected via tap (mobile)
+  let score = 0;
+  let clearedTotal = 0;
+
+  // particles
+  const fx = fxCanvas.getContext('2d');
+  let particles = [];
+
+  function init(){
+    buildBoard();
+    resizeFx();
+    window.addEventListener('resize', resizeFx);
+    resetGame();
+    requestAnimationFrame(loop);
+  }
+
+  function resizeFx(){
+    const rect = boardEl.getBoundingClientRect();
+    fxCanvas.width = rect.width;
+    fxCanvas.height = rect.height;
+    fxCanvas.style.left = rect.left + 'px';
+    fxCanvas.style.top = rect.top + 'px';
+    fxCanvas.style.position = 'absolute';
+  }
+
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = document.createElement('div');
+        cell.className = 'cell empty';
+        cell.dataset.r = r; cell.dataset.c = c;
+        cell.addEventListener('dragover', e => e.preventDefault());
+        cell.addEventListener('dragenter', e => {
+          e.preventDefault();
+          const idx = parseInt(e.dataTransfer?.getData('text') || '-1',10);
+          showHints(idx, r, c);
+        });
+        cell.addEventListener('dragleave', e => clearHints());
+        cell.addEventListener('drop', e => {
+          e.preventDefault(); clearHints();
+          const idx = parseInt(e.dataTransfer.getData('text'),10);
+          if(!isNaN(idx)) handleDrop(idx, r, c);
+        });
+        cell.addEventListener('click', e => {
+          if(selected === null) return;
+          tryPlaceSelectedAtCell(parseInt(cell.dataset.r,10), parseInt(cell.dataset.c,10));
+        });
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function resetGame(){
+    board = Array.from({length:ROWS}, ()=> Array.from({length:COLS}, ()=> null));
+    pieces = [];
+    selected = null;
+    score = 0; clearedTotal = 0;
+    for(let i=0;i<3;i++) pieces.push(randomFigure());
+    renderAll();
+  }
+
+  function randomFigure(){
+    const f = FIGURES[Math.floor(Math.random()*FIGURES.length)];
+    const cells = f.cells.map(c => [c[0], c[1]]);
+    const minR = Math.min(...cells.map(x=>x[0]));
+    const minC = Math.min(...cells.map(x=>x[1]));
+    const norm = cells.map(x=>[x[0]-minR, x[1]-minC]);
+    return { name: f.name, cells: norm, color: f.color };
+  }
+
+  function renderAll(){
+    // board
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const idx = r*COLS + c;
+        const el = boardEl.children[idx];
+        el.innerHTML = '';
+        el.classList.toggle('empty', !board[r][c]);
+        el.classList.remove('ghost','highlight');
+        if(board[r][c]){
+          const b = document.createElement('div');
+          b.className = 'block';
+          b.style.background = board[r][c].color;
+          el.appendChild(b);
+        }
+      }
+    }
+    renderPreviews();
+    scoreEl.textContent = score;
+    clearedEl.textContent = clearedTotal;
+  }
+
+  function renderPreviews(){
+    bottomStrip.innerHTML = '';
+    pieces.forEach((p, idx) => {
+      const prev = document.createElement('div');
+      prev.className = 'preview' + (selected===idx ? ' selected' : '');
+      prev.setAttribute('draggable','true');
+      // preview grid 3x3
+      for(let r=0;r<3;r++){
+        for(let c=0;c<3;c++){
+          const m = document.createElement('div');
+          m.className = 'pcell';
+          m.style.background = 'transparent';
+          if(p.cells.some(ch => ch[0]===r && ch[1]===c)) m.style.background = p.color;
+          prev.appendChild(m);
+        }
+      }
+
+      // dragstart
+      prev.addEventListener('dragstart', e => {
+        e.dataTransfer.setData('text', String(idx));
+        // small transparent drag image
+        const canvas = document.createElement('canvas'); canvas.width=1; canvas.height=1;
+        e.dataTransfer.setDragImage(canvas,0,0);
+      });
+
+      // tap/click to select (mobile)
+      prev.addEventListener('click', e => {
+        if(selected === idx) selected = null; else selected = idx;
+        renderAll();
+      });
+
+      // long-press support for touch to simulate drag:
+      let touchTimer = null;
+      prev.addEventListener('touchstart', e => {
+        // prevent immediate click
+        e.stopPropagation();
+        touchTimer = setTimeout(() => {
+          // start "pick up" — set selected so tap-to-place works
+          selected = idx;
+          renderAll();
+        }, 150);
+      }, {passive:true});
+      prev.addEventListener('touchend', e => {
+        if(touchTimer) { clearTimeout(touchTimer); touchTimer = null; }
+      });
+
+      bottomStrip.appendChild(prev);
+    });
+  }
+
+  // placement helpers
+  function canPlaceAt(piece, baseR, baseC){
+    for(const [pr,pc] of piece.cells){
+      const rr = baseR + pr, cc = baseC + pc;
+      if(rr<0 || cc<0 || rr>=ROWS || cc>=COLS) return false;
+      if(board[rr][cc]) return false;
+    }
+    return true;
+  }
+
+  function placeAt(piece, baseR, baseC){
+    for(const [pr,pc] of piece.cells){
+      const rr = baseR + pr, cc = baseC + pc;
+      board[rr][cc] = { color: piece.color };
+    }
+  }
+
+  function handleDrop(idx, r, c){
+    const piece = pieces[idx];
+    if(!piece) return;
+    // try mapping any cell of piece to (r,c)
+    for(const [pr,pc] of piece.cells){
+      const baseR = r - pr, baseC = c - pc;
+      if(canPlaceAt(piece, baseR, baseC)){
+        placeAt(piece, baseR, baseC);
+        afterPlace(idx, baseR, baseC);
+        return;
+      }
+    }
+    // fallback top-left anchor
+    if(canPlaceAt(piece, r, c)){
+      placeAt(piece, r, c); afterPlace(idx, r, c); return;
+    }
+    // feedback shake
+    const target = boardEl.children[r*COLS + c];
+    if(target) target.animate([{transform:'translateY(0)'},{transform:'translateY(-8px)'},{transform:'translateY(0)'}], {duration:180});
+  }
+
+  function tryPlaceSelectedAtCell(r,c){
+    const idx = selected;
+    if(idx === null) return;
+    const piece = pieces[idx];
+    if(!piece) return;
+    for(const [pr,pc] of piece.cells){
+      const baseR = r - pr, baseC = c - pc;
+      if(canPlaceAt(piece, baseR, baseC)){
+        placeAt(piece, baseR, baseC); afterPlace(idx, baseR, baseC); return;
+      }
+    }
+    if(canPlaceAt(piece, r, c)){ placeAt(piece, r, c); afterPlace(idx, r, c); return; }
+    const target = boardEl.children[r*COLS + c];
+    if(target) target.animate([{transform:'translateY(0)'},{transform:'translateY(-8px)'},{transform:'translateY(0)'}], {duration:180});
+  }
+
+  function afterPlace(idx, baseR, baseC){
+    spawnParticlesForPiece(pieces[idx], baseR, baseC);
+    // replace used piece with new one
+    pieces[idx] = randomFigure();
+    // reset selected
+    selected = null;
+    // check clears
+    const clearedCells = checkAndClear();
+    if(clearedCells > 0){
+      score += clearedCells * 12;
+      clearedTotal += clearedCells;
+    } else {
+      score += 1;
+    }
+    renderAll();
+    setTimeout(()=> { if(isGameOver()) onGameOver(); }, 80);
+  }
+
+  function checkAndClear(){
+    const rows = [], cols = [];
+    for(let r=0;r<ROWS;r++){
+      if(board[r].every(cell=>cell)) rows.push(r);
+    }
+    for(let c=0;c<COLS;c++){
+      let all = true;
+      for(let r=0;r<ROWS;r++) if(!board[r][c]) { all=false; break; }
+      if(all) cols.push(c);
+    }
+    const toClear = new Set();
+    rows.forEach(r=> { for(let c=0;c<COLS;c++) toClear.add(r+'-'+c); });
+    cols.forEach(c=> { for(let r=0;r<ROWS;r++) toClear.add(r+'-'+c); });
+    if(toClear.size === 0) return 0;
+
+    const elems = [];
+    toClear.forEach(k=>{
+      const [rr,cc] = k.split('-').map(Number);
+      const idx = rr*COLS + cc;
+      elems.push(boardEl.children[idx]);
+    });
+
+    elems.forEach((el,i)=> el.animate([{transform:'scale(1)'},{transform:'scale(1.06)'},{opacity:0, transform:'scale(0.85)'}], {duration:300, delay:i*6, fill:'forwards'}));
+
+    setTimeout(()=>{
+      toClear.forEach(k=>{
+        const [rr,cc] = k.split('-').map(Number);
+        board[rr][cc] = null;
+      });
+      // nice burst
+      spawnBurst();
+      renderAll();
+    }, 320);
+
+    return toClear.size;
+  }
+
+  function showHints(dragIdx, r, c){
+    clearHints();
+    if(dragIdx === null || dragIdx === undefined || !pieces[dragIdx]) {
+      const el = boardEl.children[r*COLS + c]; if(el) el.classList.add('highlight'); return;
+    }
+    const piece = pieces[dragIdx];
+    let shown = false;
+    for(const [pr,pc] of piece.cells){
+      const baseR = r - pr, baseC = c - pc;
+      if(canPlaceAt(piece, baseR, baseC)){
+        for(const [tr,tc] of piece.cells){
+          const rr = baseR + tr, cc = baseC + tc;
+          if(rr>=0 && cc>=0 && rr<ROWS && cc<COLS){
+            const el = boardEl.children[rr*COLS + cc]; if(el) el.classList.add('ghost');
+          }
+        }
+        shown = true;
+        break;
+      }
+    }
+    if(!shown){ const el = boardEl.children[r*COLS + c]; if(el) el.classList.add('highlight'); }
+  }
+
+  function clearHints(){ Array.from(boardEl.children).forEach(ch => ch.classList.remove('ghost','highlight')); }
+
+  function isGameOver(){
+    for(const p of pieces){
+      if(!p) continue;
+      for(let r=0;r<ROWS;r++){
+        for(let c=0;c<COLS;c++){
+          for(const [pr,pc] of p.cells){
+            const baseR = r-pr, baseC = c-pc;
+            if(canPlaceAt(p, baseR, baseC)) return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  function onGameOver(){
+    renderAll();
+    setTimeout(()=> alert('Oʻyin tugadi! Ball: ' + score), 80);
+  }
+
+  // particles & fx
+  function spawnParticlesForPiece(piece, baseR, baseC){
+    for(const [pr,pc] of piece.cells){
+      const rr = baseR + pr, cc = baseC + pc;
+      if(rr<0||cc<0||rr>=ROWS||cc>=COLS) continue;
+      const rect = boardEl.children[rr*COLS + cc].getBoundingClientRect();
+      const bx = rect.left + rect.width/2 - boardEl.getBoundingClientRect().left;
+      const by = rect.top + rect.height/2 - boardEl.getBoundingClientRect().top;
+      for(let i=0;i<10;i++){
+        particles.push({
+          x: bx, y: by,
+          vx: (Math.random()-0.5)*6, vy: (Math.random()-1.8)*6,
+          life: 24 + Math.random()*28,
+          color: piece.color,
+          size: 3 + Math.random()*4
+        });
+      }
+    }
+  }
+  function spawnBurst(){
+    const rect = boardEl.getBoundingClientRect();
+    const bx = rect.width/2, by = rect.height/2;
+    for(let i=0;i<100;i++){
+      particles.push({
+        x: bx, y: by,
+        vx: (Math.random()-0.5)*10, vy: (Math.random()-0.5)*10,
+        life: 30 + Math.random()*40,
+        color: ['#ffd86b','#ff9cf0','#6bb8ff','#6effb0','#ff9ea8'][Math.floor(Math.random()*5)],
+        size: 3 + Math.random()*5
+      });
+    }
+  }
+  function updateParticles(){
+    fx.clearRect(0,0,fxCanvas.width,fxCanvas.height);
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.18; p.life -= 1.6;
+      fx.globalAlpha = Math.max(0, Math.min(1, p.life/60));
+      fx.fillStyle = p.color;
+      fx.beginPath(); fx.arc(p.x, p.y, p.size, 0, Math.PI*2); fx.fill();
+      if(p.life <= 0) particles.splice(i,1);
+    }
+    fx.globalAlpha = 1;
+  }
+  function loop(){ updateParticles(); requestAnimationFrame(loop); }
+
+  // Init
+  buildBoard();
+  resizeFx();
+  resetGame();
+  requestAnimationFrame(loop);
+
+  // expose some functions to cell dragenter (they use closure)
+  window.showHints = showHints; window.clearHints = clearHints;
+
+  // make board cells respond to global dragover to clear hints on leave
+  boardEl.addEventListener('mouseleave', clearHints);
+  // handle drop on empty area (not on cell)
+  boardEl.addEventListener('drop', e => { e.preventDefault(); clearHints(); });
+
+  // END
+})();
+</script>
+</body>
+</html>
